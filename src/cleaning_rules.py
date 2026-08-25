@@ -32,3 +32,13 @@ def add_ac_dc_columns(df: pd.DataFrame, source_col: str = 'evcs_modes',
     insert_at = cols.index(after_col) + 1 if after_col in cols else len(cols)
     cols[insert_at:insert_at] = ['has_ac', 'has_dc']
     return df[cols]
+
+
+def rename_columns(df: pd.DataFrame, mapping: dict) -> pd.DataFrame:
+    """Renames columns per an explicit {old: new} mapping, values untouched.
+    Deliberately generic rather than a named per-column rule - the same raw
+    column name can mean different things across sources (e.g. ACMobility's
+    evcs_classification is really operational status, DOE's evcs_classification
+    is a facility-type category), so callers must supply their own
+    source-specific mapping instead of reusing one blindly."""
+    return df.rename(columns=mapping)

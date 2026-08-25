@@ -8,6 +8,8 @@ import collections
 
 import pandas as pd
 
+from src.connector_mapping import map_text_label
+
 
 def split_evcs_modes(modes: str) -> tuple[bool, bool]:
     """'AC, DC' -> (has_ac=True, has_dc=True). Case-insensitive, handles
@@ -120,4 +122,45 @@ def normalize_city_names(df: pd.DataFrame, city_col: str = 'city',
 
     df[city_col] = [best_per_group[k][0] for k in group_key]
     df[city_col] = df[city_col].str.lower()
+    return df
+
+
+def has_commercial_mode(modes: str, keywords: tuple = ('Mode 3', 'Mode 4')) -> bool:
+    """True if any of `keywords` appears in the raw mode string. Default
+    keywords target DOE's IEC 61851 mode terminology - Mode 3 (dedicated AC
+    EVSE) and Mode 4 (dedicated DC fast charging) are real, purpose-built
+    commercial charging equipment, unlike Mode 1 (a household socket) or
+    Mode 2 (a portable in-cable control box, still just a household
+    socket)."""
+    if not isinstance(modes, str):
+        return False
+    return any(k in modes for k in keywords)
+
+
+def has_real_connector(protocols: str) -> bool:
+    """True if at least one comma-separated value in `protocols` maps to a
+    real Zapnav connector type via connector_mapping.map_text_label -
+    filters out junk that leaked into a connector-label field (OCPP/comm-
+    protocol names, generic plug descriptors, etc. - see DOE's raw
+    charging_protocols)."""
+    if not isinstance(protocols, str) or not protocols.strip():
+        return False
+    return any(map_text_label(p) for p in protocols.split(','))
+
+
+def flag_likely_operating(df: pd.DataFrame, mode_col: str = 'evcs_modes',
+                           protocol_col: str = 'charging_protocols',
+                           mode_keywords: tuple = ('Mode 3', 'Mode 4')) -> pd.DataFrame:
+    """Adds `likely_operating`: True only when BOTH a commercial charging
+    mode AND a real connector type are present - two independent signals
+    agreeing is a much stronger indicator of a genuine, currently-operating
+    station than either alone. Doesn't drop any rows - False rows (missing
+    data, or a mode claim with no matching real connector) stay in the data,
+    just flagged as lower-confidence for suggestion-worthiness rather than
+    silently discarded."""
+    df = df.copy()
+    df['likely_operating'] = (
+        df[mode_col].apply(lambda m: has_commercial_mode(m, mode_keywords))
+        & df[protocol_col].apply(has_real_connector)
+    )
     return df

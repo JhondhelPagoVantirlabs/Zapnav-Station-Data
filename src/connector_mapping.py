@@ -43,6 +43,14 @@ PLUGSHARE_OUTLET_TYPE_TO_ZAPNAV = {
 # (DOE, AC Mobility, EVCharge.ph, Expressway) that don't use PlugShare's numeric
 # outlet_type ids. Matched case-insensitively as substrings; check longer/more
 # specific keys first (e.g. "ccs2" before "ccs").
+#
+# PlugShare's own stationscraper export turns out to report free-text labels
+# too (e.g. "GB/T (Fast)", "J-1772"), not the numeric outlet_type ids the
+# PLUGSHARE_OUTLET_TYPE_TO_ZAPNAV table above was built for - so this table is
+# reused for PlugShare as well. "gb/t (fast)" must stay listed before the bare
+# "gb/t" fragment: PlugShare uses plain "GB/T" for the AC variant (matching
+# outlet_type 28 above, which has no separate DC id) and "GB/T (Fast)" for the
+# DC-fast variant, and both strings contain "gb/t" as a substring.
 TEXT_LABEL_TO_ZAPNAV = {
     "ccs2": "ccs2",
     "ccs1": "ccs1",
@@ -54,11 +62,14 @@ TEXT_LABEL_TO_ZAPNAV = {
     "type 2": "type2",
     "mennekes": "type2",
     "j1772": "type1",
+    "j-1772": "type1",
     "type 1": "type1",
     "gb/t ac": "gbt_ac",
     "gb/t dc": "gbt_dc",
     "gbt ac": "gbt_ac",
     "gbt dc": "gbt_dc",
+    "gb/t (fast)": "gbt_dc",
+    "gb/t": "gbt_ac",
     "nacs": "nacs",
     "tesla supercharger": "nacs",
 }

@@ -148,19 +148,17 @@ def has_real_connector(protocols: str) -> bool:
     return any(map_text_label(p) for p in protocols.split(','))
 
 
-def flag_likely_operating(df: pd.DataFrame, mode_col: str = 'evcs_modes',
-                           protocol_col: str = 'charging_protocols',
-                           mode_keywords: tuple = ('Mode 3', 'Mode 4')) -> pd.DataFrame:
-    """Adds `likely_operating`: True only when BOTH a commercial charging
-    mode AND a real connector type are present - two independent signals
+def filter_operating_stations(df: pd.DataFrame, mode_col: str = 'evcs_modes',
+                               protocol_col: str = 'charging_protocols',
+                               mode_keywords: tuple = ('Mode 3', 'Mode 4')) -> pd.DataFrame:
+    """Drops rows that don't clear both bars: a commercial charging mode
+    AND a real connector type both present - two independent signals
     agreeing is a much stronger indicator of a genuine, currently-operating
-    station than either alone. Doesn't drop any rows - False rows (missing
-    data, or a mode claim with no matching real connector) stay in the data,
-    just flagged as lower-confidence for suggestion-worthiness rather than
-    silently discarded."""
-    df = df.copy()
-    df['likely_operating'] = (
+    station than either alone. Rows failing this (missing data, or a mode
+    claim with no matching real connector) are removed from the output
+    entirely, not just flagged."""
+    keep = (
         df[mode_col].apply(lambda m: has_commercial_mode(m, mode_keywords))
         & df[protocol_col].apply(has_real_connector)
     )
-    return df
+    return df[keep].reset_index(drop=True)

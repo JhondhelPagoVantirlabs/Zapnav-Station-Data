@@ -26,12 +26,18 @@ def _mapped_connector_types(charging_protocols: str) -> list[str]:
 
 
 def build_stations_csv(df: pd.DataFrame, provider_key: str,
-                        status_map: dict) -> pd.DataFrame:
+                        status_map: dict, street_col: str = 'address',
+                        street_no_col: str = None,
+                        power_col: str = 'max_power_kw') -> pd.DataFrame:
     """One row per station. `status_map` translates this source's raw status
     values (e.g. ACMobility's 'Operational'/'Not Operational'/'Unknown') to
     Zapnav's 'active'/'maintenance'/'offline' vocabulary - required, not
     optional, because merge_source_to_station() on the Zapnav side treats
-    anything that isn't exactly 'active' or 'maintenance' as 'offline'."""
+    anything that isn't exactly 'active' or 'maintenance' as 'offline'.
+    `street_col`/`street_no_col`/`power_col` let a source point at whatever
+    column already holds a passthrough address string / unit-bldg number /
+    max power - pass None for any the source doesn't have (e.g. ACMobility
+    has no separate building-number field, DOE has no power rating)."""
     out = pd.DataFrame({
         'provider_key': provider_key,
         'provider_station_id': df['station_id'],
@@ -39,16 +45,16 @@ def build_stations_csv(df: pd.DataFrame, provider_key: str,
         'latitude': df['latitude'],
         'longitude': df['longitude'],
         'operator_name': None,
-        'street_no': None,
-        # Address isn't split into street components yet (known gap) -
-        # the full raw address string goes into `street` as a passthrough
-        # rather than being silently dropped.
-        'street': df['address'],
+        'street_no': df[street_no_col] if street_no_col else None,
+        # Address isn't split into street components beyond street_no yet
+        # (known gap) - the rest of the raw address goes into `street` as a
+        # passthrough rather than being silently dropped.
+        'street': df[street_col] if street_col else None,
         'barangay': df['barangay'],
         'city': df['city'],
         'province': df['province'],
         'connector_types': df['charging_protocols'].apply(_mapped_connector_types).str.join('|'),
-        'power_kw': df['max_power_kw'],
+        'power_kw': df[power_col] if power_col else None,
         'access_type': 'public',
         'station_status': df['station_status'].map(status_map).fillna('offline'),
         # 24/7 stations: both null. Non-24/7: 09:00-22:00 if the station
@@ -70,31 +76,36 @@ def _explode_station_chargers(row: pd.Series) -> list[dict]:
     otherwise. Connector type per port is best-effort: ACM's raw export
     doesn't say which specific connector standard belongs to which tier, so
     we cycle through the station's mapped connector types for that AC/DC
-    side. Rows with zero known ports are skipped, not fabricated."""
+    side. Rows with zero known ports are skipped, not fabricated.
+
+    Sources without ACMobility's acp_*/dcp_* tier columns (e.g. DOE) always
+    take the fallback branch - `row.get(col)` reads as 0 for any column
+    that isn't there, so this doesn't require a per-source variant."""
     connector_types = _mapped_connector_types(row['charging_protocols'])
     ac_types = [c for c in connector_types if c in _AC_CONNECTOR_IDS] or [None]
     dc_types = [c for c in connector_types if c in _DC_CONNECTOR_IDS] or [None]
 
-    tier_sum = sum(int(row[col] or 0) for col, _kw in ACM_AC_TIERS + ACM_DC_TIERS)
+    tier_sum = sum(int(row.get(col) or 0) for col, _kw in ACM_AC_TIERS + ACM_DC_TIERS)
     chargers = []
     ac_i = dc_i = 0
 
     if tier_sum > 0:
         for col, kw in ACM_AC_TIERS:
-            for _ in range(int(row[col] or 0)):
+            for _ in range(int(row.get(col) or 0)):
                 chargers.append({'connector_type_id': ac_types[ac_i % len(ac_types)], 'speed_kw': kw})
                 ac_i += 1
         for col, kw in ACM_DC_TIERS:
-            for _ in range(int(row[col] or 0)):
+            for _ in range(int(row.get(col) or 0)):
                 chargers.append({'connector_type_id': dc_types[dc_i % len(dc_types)], 'speed_kw': kw})
                 dc_i += 1
-    elif int(row['total_chargepoints'] or 0) > 0:
+    elif int(row.get('total_chargepoints') or 0) > 0:
         # No tier breakdown available - fall back to one undifferentiated
-        # group at the station's known max power, split across AC+DC types.
+        # group at the station's known max power (None if the source
+        # doesn't report one, e.g. DOE), split across AC+DC types.
         all_types = (ac_types if ac_types != [None] else []) + (dc_types if dc_types != [None] else [])
         all_types = all_types or [None]
-        for i in range(int(row['total_chargepoints'])):
-            chargers.append({'connector_type_id': all_types[i % len(all_types)], 'speed_kw': row['max_power_kw']})
+        for i in range(int(row.get('total_chargepoints'))):
+            chargers.append({'connector_type_id': all_types[i % len(all_types)], 'speed_kw': row.get('max_power_kw')})
 
     return chargers
 

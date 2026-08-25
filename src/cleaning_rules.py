@@ -13,24 +13,44 @@ from src.connector_mapping import map_text_label
 
 def split_evcs_modes(modes: str) -> tuple[bool, bool]:
     """'AC, DC' -> (has_ac=True, has_dc=True). Case-insensitive, handles
-    missing/empty values. Both DOE and ACMobility export this as one
-    comma-separated string; splitting into two booleans is easier to
-    filter/aggregate on than substring-matching a string column."""
+    missing/empty values. ACMobility exports this as one comma-separated
+    string of plain 'AC'/'DC' tokens. DOE's evcs_modes is shaped
+    differently (IEC 61851 mode terminology, e.g. 'Mode 3 (AC)') - use
+    split_doe_modes() for that source instead, not this one."""
     if not isinstance(modes, str) or not modes.strip():
         return False, False
     parts = {p.strip().upper() for p in modes.split(',') if p.strip()}
     return 'AC' in parts, 'DC' in parts
 
 
+def split_doe_modes(modes: str) -> tuple[bool, bool]:
+    """DOE's evcs_modes uses IEC 61851 mode terminology ('Mode 3 (AC)',
+    'Mode 4 (DC)', or plain 'Mode 1'/'Mode 2' with no AC/DC suffix at all)
+    rather than ACMobility's plain 'AC'/'DC' tokens. Modes 1-3 are all AC
+    (household socket, in-cable control box, or dedicated AC EVSE) - only
+    Mode 4 is DC. Handles missing/empty values."""
+    if not isinstance(modes, str) or not modes.strip():
+        return False, False
+    has_ac = any(m in modes for m in ('Mode 1', 'Mode 2', 'Mode 3'))
+    has_dc = 'Mode 4' in modes
+    return has_ac, has_dc
+
+
 def add_ac_dc_columns(df: pd.DataFrame, source_col: str = 'evcs_modes',
-                       after_col: str = 'region') -> pd.DataFrame:
-    """Replaces `source_col` with two boolean columns, has_ac / has_dc,
-    positioned right after `after_col` instead of tacked on at the end."""
+                       after_col: str = 'region',
+                       splitter=split_evcs_modes,
+                       drop_source: bool = True) -> pd.DataFrame:
+    """Adds two boolean columns, has_ac / has_dc, positioned right after
+    `after_col` instead of tacked on at the end. Drops `source_col` unless
+    `drop_source=False` - pass a source-appropriate `splitter` (e.g.
+    split_doe_modes for DOE) since the raw shape isn't the same across
+    sources."""
     df = df.copy()
-    modes = df[source_col].apply(split_evcs_modes)
+    modes = df[source_col].apply(splitter)
     df['has_ac'] = modes.apply(lambda t: t[0])
     df['has_dc'] = modes.apply(lambda t: t[1])
-    df = df.drop(columns=[source_col])
+    if drop_source:
+        df = df.drop(columns=[source_col])
 
     cols = [c for c in df.columns if c not in ('has_ac', 'has_dc')]
     insert_at = cols.index(after_col) + 1 if after_col in cols else len(cols)

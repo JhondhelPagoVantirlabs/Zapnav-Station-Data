@@ -68,6 +68,27 @@ def rename_columns(df: pd.DataFrame, mapping: dict) -> pd.DataFrame:
     return df.rename(columns=mapping)
 
 
+def strip_protocol_labels(df: pd.DataFrame, junk_labels, col: str = 'charging_protocols') -> pd.DataFrame:
+    """Removes specific junk tokens (comm protocols, generic plug names,
+    etc.) from a comma-separated connector-list column, keeping the row and
+    whatever real values remain - e.g. 'AC Outlet, CCS Combo 2, GB/T DC'
+    with junk_labels=['AC Outlet'] becomes 'CCS Combo 2, GB/T DC'. Rows
+    whose entire list is junk should already have been excluded by an
+    operating-signal filter before this runs; this rule only cleans rows
+    that have real data mixed in with junk, it doesn't drop rows itself."""
+    df = df.copy()
+    junk_set = set(junk_labels)
+
+    def clean(value):
+        if not isinstance(value, str):
+            return value
+        parts = [p.strip() for p in value.split(',') if p.strip() not in junk_set]
+        return ', '.join(parts)
+
+    df[col] = df[col].apply(clean)
+    return df
+
+
 def filter_by_value(df: pd.DataFrame, col: str, keep_values) -> pd.DataFrame:
     """Keeps only rows where `col` is one of `keep_values`, dropping the
     rest. Generic on purpose - e.g. DOE's evcs_classification distinguishes

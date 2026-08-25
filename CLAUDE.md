@@ -32,7 +32,11 @@ Zapnav already has a dormant ingestion layer built for exactly this (third-party
 
 ## What's NOT yet updated to this contract
 
-`notebooks/02_clean_and_export.ipynb` and the deterministic-id scheme in it were written *before* this contract was decided — they still target the old shape (`addresses.csv` + direct `stations`/`chargers` table columns). They need rework to match the contract above. `src/connector_mapping.py`'s label→Zapnav-connector-type mapping is still valid and reusable as-is.
+`notebooks/legacy/02_clean_and_export.ipynb` and the deterministic-id scheme in it were written *before* this contract was decided — they still target the old shape (`addresses.csv` + direct `stations`/`chargers` table columns). They need rework to match the contract above. `src/connector_mapping.py`'s label→Zapnav-connector-type mapping is still valid and reusable as-is.
+
+## Notebook layout
+
+Grouped by folder as more sources get added: `notebooks/shared/` (all-sources MySQL survey), `notebooks/<source>/explore.ipynb` + `notebooks/<source>/clean.ipynb` (per-source, currently only `acmobility/`), `notebooks/legacy/` (superseded work, kept for reference). Cleaning rules that generalize across sources belong in `src/cleaning_rules.py`, not copy-pasted per notebook — e.g. `split_evcs_modes()`/`add_ac_dc_columns()`, since DOE's raw export has the same `evcs_modes` shape as ACMobility's.
 
 ## Convention: review before import, never write directly
 

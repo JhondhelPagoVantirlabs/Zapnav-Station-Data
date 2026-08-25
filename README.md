@@ -7,12 +7,15 @@ This repo does **not** write to any database, generate SQL, or perform any upser
 ## Pipeline
 
 ```
-stationscraper (MySQL, raw)  →  notebooks/  →  data/clean/stations.csv, chargers.csv  →  (uploaded to a Zapnav-side service, not built yet)
+stationscraper (MySQL, raw)  →  notebooks/<source>/  →  data/clean/stations.csv, chargers.csv  →  (uploaded to a Zapnav-side service, not built yet)
 ```
 
-1. **`notebooks/01_explore_raw.ipynb`** — pulls the raw `stations`/`outlets` tables and surveys null rates, duplicate stations, and the variety of connector labels actually present. Run this first; it's what should drive the cleaning rules, not assumptions.
-2. **Per-source exploration notebooks** (e.g. `notebooks/acmobility_explore.ipynb`) — raw exports aren't shaped identically across scrapers (DOE and PlugShare lack lat/lon and address entirely; ACMobility, EVCharge.ph and Expressway have them), so each source gets its own notebook before cleaning rules are written.
-3. **`notebooks/02_clean_and_export.ipynb`** — not yet updated to the current two-CSV contract (see `CLAUDE.md`); still targets an earlier draft shape and needs rework.
+Notebooks are grouped by folder so they don't pile up as more sources are added:
+
+- **`notebooks/shared/explore_raw_mysql.ipynb`** — pulls the raw `stations`/`outlets` tables straight from MySQL (all sources combined) and surveys null rates, duplicate stations, and connector-label variety. Run this first when starting on a new source; it's what should drive the cleaning rules, not assumptions.
+- **`notebooks/<source>/explore.ipynb`** — per-source, reads from that source's auto-exported CSV in `data/raw/<source>/`. Raw exports aren't shaped identically across scrapers (DOE and PlugShare lack lat/lon and address entirely; ACMobility, EVCharge.ph and Expressway have them), so each source gets its own notebook before cleaning rules are written. Currently only `notebooks/acmobility/explore.ipynb` exists.
+- **`notebooks/<source>/clean.ipynb`** — per-source, applies cleaning rules one at a time and checks the result after each. Reusable rules live in `src/cleaning_rules.py`, not copy-pasted per notebook. Currently only `notebooks/acmobility/clean.ipynb` exists.
+- **`notebooks/legacy/02_clean_and_export.ipynb`** — pre-dates the current two-CSV contract (see `CLAUDE.md`); still targets an earlier draft shape (an `addresses.csv`, direct `stations`/`chargers` table columns) and needs rework before it's trustworthy again.
 
 ## Setup
 
@@ -33,7 +36,7 @@ Full details in `CLAUDE.md`. Summary: the two CSVs are shaped to match `upsert_s
 
 ## Known gaps (fill in before trusting the output at scale)
 
-- `notebooks/02_clean_and_export.ipynb` still targets the earlier draft shape (an `addresses.csv`, direct `stations`/`chargers` table columns) and needs rework to the contract above.
+- `notebooks/legacy/02_clean_and_export.ipynb` still targets the earlier draft shape and needs rework to the contract above.
 - Address splitting (`street`/`barangay`/`city`/`province`/`region`) is currently a passthrough stub — the raw `address` field is one free-text string, and DOE/PlugShare don't have a street address at all in their raw export.
 - Tesla connector mappings (`nacs`) are best-effort — PlugShare doesn't distinguish real NACS from older proprietary Tesla connectors by label alone.
 - DOE's raw `charging_protocols` field mixes real connector types with junk (`OCPP 1.6 JSON`, `Anderson Plug`, `Mode 3 (IEC 61851)`, generic `AC Outlet`) — 9 of 16 distinct values seen aren't real connector types and must be dropped, not mapped.

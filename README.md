@@ -1,17 +1,18 @@
 # Zapnav Station Data
 
-Cleans raw EV charging station data scraped by [stationscraper](../stationscraper) into CSV/Parquet files shaped for import into Zapnav's `stations` / `chargers` / `addresses` tables.
+Cleans raw EV charging station data scraped by [stationscraper](../stationscraper) into two CSVs — `stations.csv` and `chargers.csv` — for a separate upload/upsert service on the Zapnav side to consume. See `CLAUDE.md` for the full target contract (exact columns, key semantics, ordering dependency).
 
-This repo does **not** write to any database. It reads from the local MySQL database that `stationscraper`'s GUI tools populate, cleans and normalizes the data in a notebook, and writes flat files to `data/clean/`. Importing those files into Zapnav's Supabase database is a separate, deliberate step done on the Zapnav side after review.
+This repo does **not** write to any database, generate SQL, or perform any upsert. It reads from the local MySQL database that `stationscraper`'s GUI tools populate (or the auto-exported per-source CSVs in `data/raw/`), cleans and normalizes the data in a notebook, and writes `data/clean/stations.csv` + `data/clean/chargers.csv`. A non-technical user uploads those two files into a Zapnav-side service (not yet built, not part of this repo) that performs the actual upsert.
 
 ## Pipeline
 
 ```
-stationscraper (MySQL, raw)  →  notebooks/  →  data/clean/*.csv, *.parquet  →  (reviewed, imported into Zapnav separately)
+stationscraper (MySQL, raw)  →  notebooks/  →  data/clean/stations.csv, chargers.csv  →  (uploaded to a Zapnav-side service, not built yet)
 ```
 
 1. **`notebooks/01_explore_raw.ipynb`** — pulls the raw `stations`/`outlets` tables and surveys null rates, duplicate stations, and the variety of connector labels actually present. Run this first; it's what should drive the cleaning rules, not assumptions.
-2. **`notebooks/02_clean_and_export.ipynb`** — normalizes connector types against Zapnav's fixed lookup set, generates deterministic ids (stable across re-runs), and exports `addresses.csv`, `stations.csv`, `chargers.csv` (+ `.parquet`) to `data/clean/`.
+2. **Per-source exploration notebooks** (e.g. `notebooks/acmobility_explore.ipynb`) — raw exports aren't shaped identically across scrapers (DOE and PlugShare lack lat/lon and address entirely; ACMobility, EVCharge.ph and Expressway have them), so each source gets its own notebook before cleaning rules are written.
+3. **`notebooks/02_clean_and_export.ipynb`** — not yet updated to the current two-CSV contract (see `CLAUDE.md`); still targets an earlier draft shape and needs rework.
 
 ## Setup
 
@@ -21,20 +22,20 @@ cp .env.example .env   # fill in your local MySQL credentials for stationscraper
 jupyter notebook
 ```
 
-## Target schema notes
+## Target contract
 
-Zapnav's actual schema (`zapnav-database/supabase/migrations/20260711173935_baseline_schema.sql`) has a few constraints that shape the cleaning rules — see comments in `notebooks/02_clean_and_export.ipynb` and `src/connector_mapping.py`:
+Full details in `CLAUDE.md`. Summary: the two CSVs are shaped to match `upsert_source_station()` and a `chargers` stopgap upsert, both defined in `zapnav-database` but not yet wired to any app code:
 
-- `stations.source_origin` already has a `'plugshare'` value in its enum — this pipeline is squarely what that column was built for.
-- `chargers.serial_no` is `NOT NULL UNIQUE`. Scraped data has no real serial numbers, so the export generates a deterministic placeholder per outlet.
-- `stations.station_type` is derived by a trigger from `source_origin` + `payment_scope` — not set directly here.
-- `connector_types` is a fixed lookup table (`type1, type2, ccs1, ccs2, chademo, gbt_ac, gbt_dc, nacs`). `src/connector_mapping.py` maps scraper connector labels down to that set; anything without a real equivalent (US/UK/EU domestic sockets, obsolete Tesla Roadster connectors) is dropped rather than guessed.
-- `stations.location` is a PostGIS `geography(point)` in the live schema — this pipeline exports plain `latitude`/`longitude` columns; building the point is left to the Zapnav-side import step.
-
-Precedent for this kind of import: `zapnav-database/scripts/fetch_ocm_stations.js` does the same thing for OpenChargeMap data — generates a file for review rather than writing to the database directly.
+- `stations.csv`: `provider_key, provider_station_id, station_name, latitude, longitude, operator_name, street_no, street, barangay, city, province, connector_types, power_kw, access_type, station_status, source_updated_at`
+- `chargers.csv`: `provider_key, provider_station_id, port_index, serial_no, connector_type_id, speed_kw, default_fee_type, default_price`
+- Cross-source station dedup (e.g. the same station scraped by both DOE and ACMobility) is handled by Zapnav's `run_aggregation_pipeline()` on their side, not by this repo.
+- `chargers.csv` must be processed after `stations.csv` on the consuming side — it resolves `station_id` through data that only exists once stations have been merged.
 
 ## Known gaps (fill in before trusting the output at scale)
 
-- Address splitting (`street`/`barangay`/`city`/`province`/`region`) is currently a passthrough stub — the raw `address` field is one free-text string.
-- Station dedup (multiple scraped rows for the same physical station) is surveyed in notebook 1 but not yet applied in notebook 2.
+- `notebooks/02_clean_and_export.ipynb` still targets the earlier draft shape (an `addresses.csv`, direct `stations`/`chargers` table columns) and needs rework to the contract above.
+- Address splitting (`street`/`barangay`/`city`/`province`/`region`) is currently a passthrough stub — the raw `address` field is one free-text string, and DOE/PlugShare don't have a street address at all in their raw export.
 - Tesla connector mappings (`nacs`) are best-effort — PlugShare doesn't distinguish real NACS from older proprietary Tesla connectors by label alone.
+- DOE's raw `charging_protocols` field mixes real connector types with junk (`OCPP 1.6 JSON`, `Anderson Plug`, `Mode 3 (IEC 61851)`, generic `AC Outlet`) — 9 of 16 distinct values seen aren't real connector types and must be dropped, not mapped.
+- ACMobility's raw export has a character-encoding bug (`Biñan City` comes through as `Bi�an City`) — needs fixing at the scraper source, not just cleaned here.
+- Pricing is largely missing at the source: DOE is ~39% empty on `price_min`, ACMobility is ~100% empty (the scraper isn't capturing it at all).

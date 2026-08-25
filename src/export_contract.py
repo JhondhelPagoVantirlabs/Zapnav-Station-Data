@@ -51,6 +51,13 @@ def build_stations_csv(df: pd.DataFrame, provider_key: str,
         'power_kw': df['max_power_kw'],
         'access_type': 'public',
         'station_status': df['station_status'].map(status_map).fillna('offline'),
+        # 24/7 stations: both null. Non-24/7: 09:00-22:00 if the station
+        # looks mall-hosted (see add_operating_hours_columns() in
+        # cleaning_rules.py), else null - not yet in upsert_source_station()'s
+        # signature on the Zapnav side, so these ride along inert until that
+        # function is extended to accept them.
+        'operation_start': df.get('operation_start'),
+        'operation_end': df.get('operation_end'),
         'source_updated_at': df['scraped_at'],
     })
     return out

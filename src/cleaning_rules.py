@@ -5,6 +5,7 @@ kept here instead of duplicated per-notebook so a rule proven on one
 source's data is trivial to reuse on another's.
 """
 import collections
+import re
 
 import pandas as pd
 
@@ -175,6 +176,72 @@ def normalize_city_names(df: pd.DataFrame, city_col: str = 'city',
     df[city_col] = [best_per_group[k][0] for k in group_key]
     df[city_col] = df[city_col].str.lower()
     return df
+
+
+# Derived by scanning actual DOE/ACMobility station names for common
+# Philippine mall-brand substrings (see doe/clean.ipynb Rule 6 markdown for
+# the data scan this came from). Deliberately whole-word matched, not raw
+# substring - see MALL_NAME_PATTERN below for why that matters ('SM' as a
+# raw substring false-positives on 'SMI - Riverside' (a sugar mill), 'SMDC'
+# (SM's condo brand, not a mall), and 'Dasmariñas' (contains 'sm' mid-word)).
+MALL_KEYWORDS = (
+    'SM', 'Ayala', 'Mall', 'Robinsons', 'Gaisano', 'Shangri-La', 'Glorietta',
+    'Greenbelt', 'Abreeza', 'Festival', 'Trinoma', 'Megamall', 'Centrio',
+    'Solenad', 'Vertis', 'Nustar', 'Puregold', 'Town Center', 'MOA',
+    'S Maison', 'NEPOMART', 'Landers Superstore', 'Walter Mart', 'NCCC',
+    'Landmark', 'Uptown',
+)
+
+MALL_NAME_PATTERN = re.compile(
+    '|'.join(r'\b' + re.escape(k) + r'\b' for k in MALL_KEYWORDS), re.IGNORECASE)
+
+
+def is_mall_location(*values, pattern: re.Pattern = MALL_NAME_PATTERN) -> bool:
+    """True if any of `values` (station name, address, unit/bldg, street,
+    etc.) contains a Philippine mall-brand keyword as a whole word. Whole-
+    word matching only, never raw substring - see MALL_KEYWORDS docstring."""
+    return any(isinstance(v, str) and pattern.search(v) for v in values)
+
+
+def add_operating_hours_columns(df: pd.DataFrame, open247_col: str = 'open247',
+                                 mall_check_cols=('name',),
+                                 after_col: str = None,
+                                 default_start: str = '09:00',
+                                 default_end: str = '22:00') -> pd.DataFrame:
+    """Adds operation_start/operation_end (24h 'HH:MM' strings) right after
+    `after_col` (defaults to `open247_col` itself).
+
+    - open247 rows: None/None - a station open 24/7 has no meaningful start
+      or end.
+    - non-24/7 rows whose `mall_check_cols` (name, address/unit-bldg/street/
+      subdivision - not barangay, brand names don't live there) match a
+      Philippine mall keyword (see MALL_KEYWORDS): `default_start`-
+      `default_end` (typical mall hours), since the source doesn't report
+      per-station hours but a mall-hosted station's hours can be reasonably
+      inferred from the mall itself.
+    - all other non-24/7 rows: None/None - no real basis to guess hours for
+      a hotel, condo, dealership, gas station, etc., so left unknown rather
+      than defaulted.
+
+    This is a stated assumption standing in for real per-station hours, not
+    scraped fact."""
+    df = df.copy()
+    after_col = after_col or open247_col
+    is_247 = df[open247_col].astype(bool)
+    is_mall = df.apply(
+        lambda row: is_mall_location(*(row.get(c) for c in mall_check_cols)),
+        axis=1)
+    apply_default = (~is_247) & is_mall
+
+    df['operation_start'] = None
+    df['operation_end'] = None
+    df.loc[apply_default, 'operation_start'] = default_start
+    df.loc[apply_default, 'operation_end'] = default_end
+
+    cols = [c for c in df.columns if c not in ('operation_start', 'operation_end')]
+    insert_at = cols.index(after_col) + 1 if after_col in cols else len(cols)
+    cols[insert_at:insert_at] = ['operation_start', 'operation_end']
+    return df[cols]
 
 
 def has_commercial_mode(modes: str, keywords: tuple = ('Mode 3', 'Mode 4')) -> bool:

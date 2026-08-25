@@ -17,12 +17,13 @@ Zapnav already has a dormant ingestion layer built for exactly this (third-party
 - **`chargers` has no equivalent lineage/staging table.** Stopgap decided: a deterministic `serial_no` per port (`{provider_key}-{provider_station_id}-{port_index}`), upserted on `conflict(serial_no)`. No schema migration required. Revisit a proper `charger_sources` table later if this proves fragile.
 
 ### `stations.csv` columns
-`provider_key, provider_station_id, station_name, latitude, longitude, operator_name, street_no, street, barangay, city, province, connector_types, power_kw, access_type, station_status, source_updated_at`
+`provider_key, provider_station_id, station_name, latitude, longitude, operator_name, street_no, street, barangay, city, province, connector_types, power_kw, access_type, station_status, operation_start, operation_end, source_updated_at`
 
 - `provider_key`: `doe` / `acmobility` / `evcharge_ph` / `expressway_ph` / `plugshare`
 - `provider_station_id`: the scraper's own native id (DOE's `545`, ACM's `B126`) — this is what makes re-uploads idempotent on the Zapnav side.
 - `connector_types`: pipe-delimited (`type2|ccs2`), already mapped to Zapnav's fixed `connector_types` set via `src/connector_mapping.py`. Junk labels (`OCPP 1.6 JSON`, `Anderson Plug`, generic `AC Outlet`, etc. — see DOE's raw `charging_protocols` field) are dropped here, never passed through guessed.
 - No separate `addresses.csv` — address fields are inline, matching `upsert_source_station()`'s signature. The Zapnav-side function creates the `addresses` row itself.
+- `operation_start`/`operation_end`: 24h `HH:MM` strings, added 2026-08-25 via `add_operating_hours_columns()` in `src/cleaning_rules.py`. Both null for 24/7 stations. For non-24/7 stations, defaulted to `09:00`/`22:00` only when the station's name/address matches a Philippine mall-brand keyword (`MALL_KEYWORDS` — `SM`, `Ayala`, `Mall`, `Robinsons`, etc., whole-word matched); left null otherwise (hotels, dealerships, condos, etc. — no real basis to guess). **Not yet in `upsert_source_station()`'s parameter list on the Zapnav side** — these two columns ride along inert in the CSV until that function is extended to accept them; flag this to whoever builds the upload service.
 
 ### `chargers.csv` columns
 `provider_key, provider_station_id, port_index, serial_no, connector_type_id, speed_kw, default_fee_type, default_price`

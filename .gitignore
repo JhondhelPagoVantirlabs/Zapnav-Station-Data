@@ -4,6 +4,8 @@ data/raw/*
 !data/raw/.gitkeep
 data/clean/*
 !data/clean/.gitkeep
+data/export/*
+!data/export/.gitkeep
 
 __pycache__/
 *.pyc

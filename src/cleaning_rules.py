@@ -68,6 +68,17 @@ def rename_columns(df: pd.DataFrame, mapping: dict) -> pd.DataFrame:
     return df.rename(columns=mapping)
 
 
+def filter_by_value(df: pd.DataFrame, col: str, keep_values) -> pd.DataFrame:
+    """Keeps only rows where `col` is one of `keep_values`, dropping the
+    rest. Generic on purpose - e.g. DOE's evcs_classification distinguishes
+    real EV charging stations (CUCS) from battery-swap facilities (BSS),
+    which don't belong in an EV-car charging network at all regardless of
+    anything else true about the row."""
+    if isinstance(keep_values, str):
+        keep_values = [keep_values]
+    return df[df[col].isin(keep_values)].reset_index(drop=True)
+
+
 def fix_city_province(df: pd.DataFrame, corrections: dict,
                        id_col: str = 'station_id') -> pd.DataFrame:
     """Overwrites `city`/`province` for specific rows via an explicit

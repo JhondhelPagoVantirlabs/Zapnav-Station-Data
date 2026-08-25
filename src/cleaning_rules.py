@@ -18,11 +18,17 @@ def split_evcs_modes(modes: str) -> tuple[bool, bool]:
     return 'AC' in parts, 'DC' in parts
 
 
-def add_ac_dc_columns(df: pd.DataFrame, source_col: str = 'evcs_modes') -> pd.DataFrame:
-    """Replaces `source_col` with two boolean columns, has_ac / has_dc."""
+def add_ac_dc_columns(df: pd.DataFrame, source_col: str = 'evcs_modes',
+                       after_col: str = 'region') -> pd.DataFrame:
+    """Replaces `source_col` with two boolean columns, has_ac / has_dc,
+    positioned right after `after_col` instead of tacked on at the end."""
     df = df.copy()
     modes = df[source_col].apply(split_evcs_modes)
     df['has_ac'] = modes.apply(lambda t: t[0])
     df['has_dc'] = modes.apply(lambda t: t[1])
     df = df.drop(columns=[source_col])
-    return df
+
+    cols = [c for c in df.columns if c not in ('has_ac', 'has_dc')]
+    insert_at = cols.index(after_col) + 1 if after_col in cols else len(cols)
+    cols[insert_at:insert_at] = ['has_ac', 'has_dc']
+    return df[cols]

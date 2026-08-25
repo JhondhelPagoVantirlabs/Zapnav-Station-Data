@@ -57,6 +57,11 @@ def build_stations_csv(df: pd.DataFrame, provider_key: str,
         'power_kw': df[power_col] if power_col else None,
         'access_type': 'public',
         'station_status': df['station_status'].map(status_map).fillna('offline'),
+        # Every source reports this flag natively (DOE/ACMobility's own
+        # open247 column; PlugShare's own open247 field from its API) - a
+        # straight boolean passthrough, not inferred like operation_start/end
+        # below.
+        'open247': df['open247'].astype(bool) if 'open247' in df.columns else None,
         # 24/7 stations: both null. Non-24/7: 09:00-22:00 if the station
         # looks mall-hosted (see add_operating_hours_columns() in
         # cleaning_rules.py), else null - not yet in upsert_source_station()'s

@@ -244,6 +244,97 @@ def add_operating_hours_columns(df: pd.DataFrame, open247_col: str = 'open247',
     return df[cols]
 
 
+# Location-type keyword taxonomy, derived by scanning DOE's and ACMobility's
+# raw station names for recognizable venue-brand patterns (see the chat
+# history in this repo's PR/commit for the actual name lists scanned - no
+# separate ticket system). Stored as an insertion-ordered dict and checked in
+# that exact order, first match wins - more specific/rarer brand vocab is
+# listed before generic words like 'Mall'/'Hotel' that would otherwise
+# swallow it. Two concrete cases this ordering exists for:
+#   - 'Ayala Center Cebu' must resolve to 'mall' (via 'Ayala'), not fall
+#     through to some later 'office'/'Center' bucket - so 'mall' is checked
+#     well before any generic '...Center' keyword.
+#   - 'Shangri-La Plaza, Mandaluyong' (a mall) vs 'Makati Shangri-La' / 'EDSA
+#     Shangri-La' (hotels) - 'Shangri-La Plaza' is listed as its own 'mall'
+#     keyword so it wins for the Plaza variant; plain 'Shangri-La' (no
+#     'Plaza') only reaches the 'hotel' bucket's generic keyword.
+#
+# Deliberately conservative: a name with no recognizable brand keyword gets
+# `None`, never a guessed category or an 'unknown' placeholder string - same
+# "stated assumption, not scraped fact" posture as MALL_KEYWORDS/
+# add_operating_hours_columns() below. Known gaps, left as None on purpose
+# rather than force-fit into a bucket: unbranded/independent venues (a
+# standalone hotel or gas station with no recognizable chain name), and
+# genuinely ambiguous names with no venue cue at all (e.g. ACMobility's
+# 'BOSCH', 'Reach', 'INEC').
+LOCATION_TYPE_KEYWORDS = {
+    'hospital': ('Hospital', 'Medical Center'),
+    'university': ('University', 'Campus', 'Techno Hub', 'Technohub'),
+    'casino_resort': ('Casino', 'City Of Dreams', 'Okada Manila'),
+    'golf_club': ('Golf', 'Country Club'),
+    'bank': ('BPI', 'RBC', 'UnionBank', 'HSBC Centre'),
+    'dealership': ('Dealership', 'Car Service', 'Toyota', 'Ford', 'BYD', 'KIA',
+                   'Gerweiss Motors'),
+    'mall': MALL_KEYWORDS + ('Shangri-La Plaza', 'Century City Mall', 'Power Plant Mall',
+                             'Eastwood Mall', 'Uptown Mall', 'Uptown Parade',
+                             'Venice Grand Canal Mall', 'Lucky Chinatown Mall', 'CB Mall'),
+    'hotel': ('Hotel', 'Inn', 'Resort', 'Suites', 'Microtel', 'Citadines', 'Somerset',
+              'Shangri-La', 'Bed & Breakfast', 'BnB'),
+    'grocery': ('Landers Superstore', 'Puregold', 'Prince Hypermart', 'Prince SuperStore',
+                'Prince Warehouse', 'NEPOMART'),
+    'gas_station': ('Shell', 'Caltex', 'Total', 'PTT', 'Gasoline Station', 'Gas Station',
+                     'Seaoil', 'Phoenix Fuels', 'Petron', 'Petroleum'),
+    'government': ('City Hall', 'Department of Energy', 'Camp Aguinaldo'),
+    'residential': ('Condominium', 'Residences', 'Avida Towers'),
+    'office': ('Corporate Center', 'Office Tower', 'Business Center', 'Stock Exchange',
+               'Technology Center', 'Technology Tower'),
+    'parking': ('Carpark', 'Parking'),
+    'transport_terminal': ('Transport Terminal', 'PITX'),
+    'restaurant_cafe': ('Starbucks',),
+}
+
+_LOCATION_TYPE_PATTERNS = {
+    category: re.compile('|'.join(r'\b' + re.escape(k) + r'\b' for k in keywords), re.IGNORECASE)
+    for category, keywords in LOCATION_TYPE_KEYWORDS.items()
+}
+
+
+def classify_location_type(*values):
+    """Returns the first LOCATION_TYPE_KEYWORDS category (checked in
+    definition order) whose keyword appears as a whole word across `values`
+    (station name, address, etc. - joined into one search string), or `None`
+    if nothing matches. Never guesses a category for an unrecognized name -
+    see LOCATION_TYPE_KEYWORDS docstring for the ordering rationale and the
+    stated gaps this leaves as None."""
+    text = ' '.join(v for v in values if isinstance(v, str))
+    if not text:
+        return None
+    for category, pattern in _LOCATION_TYPE_PATTERNS.items():
+        if pattern.search(text):
+            return category
+    return None
+
+
+def add_location_type_column(df: pd.DataFrame, name_cols=('name',),
+                              after_col: str = None) -> pd.DataFrame:
+    """Adds `location_type` (see LOCATION_TYPE_KEYWORDS for the taxonomy and
+    match-order rationale), inferred from keyword matches against
+    `name_cols` (e.g. `('name', 'address')`). Positioned right after
+    `after_col` (defaults to the first of `name_cols`). Rows with no
+    recognizable brand keyword get `None`, not a guessed category or an
+    'unknown' placeholder - same posture as add_operating_hours_columns()."""
+    df = df.copy()
+    after_col = after_col or name_cols[0]
+
+    df['location_type'] = df.apply(
+        lambda row: classify_location_type(*(row.get(c) for c in name_cols)), axis=1)
+
+    cols = [c for c in df.columns if c != 'location_type']
+    insert_at = cols.index(after_col) + 1 if after_col in cols else len(cols)
+    cols[insert_at:insert_at] = ['location_type']
+    return df[cols]
+
+
 def has_commercial_mode(modes: str, keywords: tuple = ('Mode 3', 'Mode 4')) -> bool:
     """True if any of `keywords` appears in the raw mode string. Default
     keywords target DOE's IEC 61851 mode terminology - Mode 3 (dedicated AC

@@ -42,6 +42,13 @@ def build_stations_csv(df: pd.DataFrame, provider_key: str,
         'provider_key': provider_key,
         'provider_station_id': df['station_id'],
         'station_name': df['name'],
+        # Inferred venue category (mall, hotel, gas_station, ...) from
+        # add_location_type_column() in cleaning_rules.py - None for any
+        # source/row that didn't run that rule or found no keyword match,
+        # never a guessed value. Not yet in upsert_source_station()'s
+        # parameter list on the Zapnav side, same as operation_start/end
+        # below - rides along inert until that function is extended.
+        'location_type': df.get('location_type'),
         'latitude': df['latitude'],
         'longitude': df['longitude'],
         'operator_name': None,

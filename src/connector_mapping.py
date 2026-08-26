@@ -69,7 +69,19 @@ TEXT_LABEL_TO_ZAPNAV = {
     "gbt ac": "gbt_ac",
     "gbt dc": "gbt_dc",
     "gb/t (fast)": "gbt_dc",
+    # Expressway.ph writes the GB/T standard numbers spelled out with a
+    # hyphen ("GB-T AC - GB/T 20234.2 (Tethered Cable)", "GB-T DC - GB/T
+    # 20234.3") instead of DOE/PlugShare's plain "GB/T AC"/"GB/T DC" - these
+    # two keys must stay listed before the bare "gb/t" fallback below, since
+    # without them the DC variant's own string still contains "gb/t"
+    # (from "GB/T 20234.3") and would silently resolve to the AC id instead.
+    "gb-t ac": "gbt_ac",
+    "gb-t dc": "gbt_dc",
     "gb/t": "gbt_ac",
+    # Bare "GBT" (no slash/dash) - seen alongside "GB/T AC" in the same
+    # Expressway.ph row, no separate AC/DC indicator of its own - best-effort
+    # default to the AC id, same convention as bare "gb/t" above.
+    "gbt": "gbt_ac",
     "nacs": "nacs",
     "tesla supercharger": "nacs",
 }

@@ -45,6 +45,17 @@ actually be upserted into Zapnav's database surfaced two gaps in
   lineage `station_sources` row is still written, but the incoming source is
   never promoted to primary and no display field is overwritten. `false` rows
   behave exactly as before.
+- **`20260827121900_stations_zapnav_id.sql`** — adds `stations.zapnav_id`, a
+  public human-readable code `ZAP-XXXXXX` (6 Crockford base32 chars, no
+  I/L/O/U), `unique not null`, format-checked. Source-agnostic and immutable —
+  it is an alternate lookup key, never a FK target; all joins still use
+  `stations.id`. Assigned by `BEFORE INSERT` trigger `stations_set_zapnav_id`
+  (via `gen_zapnav_id()`, retry-on-collision), so `merge_source_to_station()`
+  picks it up unchanged. Not added to `stations_source` / `station_sources`
+  (those are per-provider, pre-merge, keyed by `provider_id,
+  provider_station_id`). NOTE: Postgres appends the column, so on the live
+  instance it lands last; when folding into `01_schema.sql`, declare it right
+  after `id`.
 
 ## Verified — local Docker only
 
@@ -55,6 +66,13 @@ hand-editing its `display_name`, then re-running `merge_source_to_station(
 source, station, 0.95, true)` left the curated name intact and demoted the
 source link to `is_primary = false`. Not applied to the real/remote Supabase
 project.
+
+`20260827121900_stations_zapnav_id.sql` was applied via `psql` on 2026-08-27:
+1115 existing rows backfilled to unique valid codes, then a fresh
+`run_aggregation_pipeline()` for a new source row produced `created_new_station`
+with `ZAP-H2278F` auto-assigned by the trigger (functions untouched), and a
+re-run of the doe/plugshare/ocm import churned no codes (still 1115 distinct).
+Not applied to the real/remote Supabase project.
 
 Both earlier files were applied to the local `supabase start` Postgres instance
 (`127.0.0.1:54322`) via `pnpm run db:reset` from the `zapnav-database` repo

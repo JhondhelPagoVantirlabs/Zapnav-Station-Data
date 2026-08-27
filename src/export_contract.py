@@ -4,6 +4,8 @@ in CLAUDE.md from a cleaned per-source dataframe. Source-agnostic: takes
 `provider_key` as an argument rather than hardcoding one source, so DOE/
 PlugShare/etc. can reuse this once their own clean.ipynb reaches this stage.
 """
+import os
+
 import pandas as pd
 
 from src.connector_mapping import map_text_label
@@ -243,3 +245,26 @@ def build_chargers_from_connectors(stations_df: pd.DataFrame,
                     'default_price': price_by_id.get(station_id),
                 })
     return pd.DataFrame(rows, columns=_CHARGER_COLUMNS)
+
+
+def write_export_xlsx(stations_df: pd.DataFrame, chargers_df: pd.DataFrame,
+                      path: str) -> str:
+    """Write the export contract as a single .xlsx workbook with two sheets,
+    `stations` and `chargers`, replacing the earlier stations.csv/chargers.csv
+    pair. Same column shapes, same ordering dependency (stations before
+    chargers on the Zapnav side) - only the container changes. `path` is the
+    full workbook path (its parent dir is created if missing); returns it."""
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    with pd.ExcelWriter(path, engine='openpyxl') as writer:
+        stations_df.to_excel(writer, sheet_name='stations', index=False)
+        chargers_df.to_excel(writer, sheet_name='chargers', index=False)
+    return path
+
+
+def read_export_xlsx(path: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Inverse of write_export_xlsx() - read an export workbook back into
+    (stations_df, chargers_df). Used by the merge notebooks to concatenate
+    per-source workbooks."""
+    sheets = pd.read_excel(path, sheet_name=['stations', 'chargers'],
+                           engine='openpyxl')
+    return sheets['stations'], sheets['chargers']

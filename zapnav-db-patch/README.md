@@ -37,10 +37,26 @@ actually be upserted into Zapnav's database surfaced two gaps in
 - **`seed_missing_providers.sql`** — registers `doe`/`acmobility`/
   `evcharge_ph`/`expressway_ph` in `aggregate_source_providers`. Idempotent
   (`on conflict do nothing`), safe to run standalone.
+- **`20260827113000_stations_override_policy.sql`** — adds
+  `stations.is_override_protected` (`boolean not null default false`,
+  backfilled `true` where `source_origin = 'internal'`) and replaces
+  `merge_source_to_station()` so a protected station keeps its hand-curated
+  `display_name`/`display_operator`/`location` across aggregation runs — the
+  lineage `station_sources` row is still written, but the incoming source is
+  never promoted to primary and no display field is overwritten. `false` rows
+  behave exactly as before.
 
 ## Verified — local Docker only
 
-Both files were applied to the local `supabase start` Postgres instance
+`20260827113000_stations_override_policy.sql` was applied directly via `psql`
+to the local instance (`127.0.0.1:54322`) on 2026-08-27 (6 rows backfilled to
+`true`) and spot-checked: setting `is_override_protected = true` on a station,
+hand-editing its `display_name`, then re-running `merge_source_to_station(
+source, station, 0.95, true)` left the curated name intact and demoted the
+source link to `is_primary = false`. Not applied to the real/remote Supabase
+project.
+
+Both earlier files were applied to the local `supabase start` Postgres instance
 (`127.0.0.1:54322`) via `pnpm run db:reset` from the `zapnav-database` repo
 root, then exercised end-to-end with a throwaway import script
 (`zapnav-database/scripts/test_import_station_data.py`, also untracked there)

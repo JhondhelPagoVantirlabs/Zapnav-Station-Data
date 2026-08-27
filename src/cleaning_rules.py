@@ -203,6 +203,74 @@ def is_mall_location(*values, pattern: re.Pattern = MALL_NAME_PATTERN) -> bool:
     return any(isinstance(v, str) and pattern.search(v) for v in values)
 
 
+_OPEN_24_7_PAT = re.compile(
+    r'24\s*/\s*7|24\s*x\s*7|\b24\s*(?:h|hr|hrs|hour|hours)\b|\bopen\s*24\b|^\s*24\s*$',
+    re.IGNORECASE)
+_DAY_PREFIX_PAT = re.compile(r'\b(mon|tue|wed|thu|fri|sat|sun)\b', re.IGNORECASE)
+_CLOCK_PAT = re.compile(r'\d{1,2}\s*[:.]\s*\d{2}|\d{1,2}\s*(?:am|pm)', re.IGNORECASE)
+
+
+def _hours_text_says_24_7(text: str):
+    """Three-way read of one operating-hours string:
+    True  - describes round-the-clock operation,
+    False - describes a limited schedule (a clock range, a 'Closed' day,
+            'mall hours', 'office hours', 'by appointment', ...),
+    None  - no usable hours information in the string (empty / NaN).
+
+    A structured 'Mon ...; Tue ...; ...' schedule (DOE, PlugShare's
+    `opening_hours_detail`) is 24/7 only when every listed day is explicitly
+    a full day; anything with a clock or a closed day is False."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    t = text.strip()
+    day_parts = [p.strip() for p in re.split(r'[;\n]', t)
+                 if _DAY_PREFIX_PAT.match(p.strip())]
+    if day_parts:
+        return all(re.search(r'24\s*h', p, re.IGNORECASE) for p in day_parts)
+    if _OPEN_24_7_PAT.search(t) and not _CLOCK_PAT.search(t):
+        return True
+    return False
+
+
+_OPEN247_TRUTHY = {'1', 'true', 't', 'yes', 'y'}
+
+
+def resolve_open247(df: pd.DataFrame, flag_col: str = None,
+                    hours_cols=()) -> pd.Series:
+    """Tri-state `open247`, returned as an object Series of True / False / pd.NA:
+
+    - True  - the source states the station is open 24/7: an explicit truthy
+      24/7 flag, or an operating-hours string that resolves to all-day-every-day.
+    - False - the source states a limited schedule: a clock range, a 'Closed'
+      day, 'mall hours', 'office hours', etc. in one of `hours_cols`.
+    - pd.NA - the source doesn't say. A missing or zero flag with nothing in
+      `hours_cols` to back it up lands here, NOT on False: "not known to be
+      24/7" is a weaker claim than "known to close", and the export keeps the
+      two distinct (see CLAUDE.md).
+
+    `hours_cols` outrank `flag_col` when they disagree - a concrete schedule
+    is stronger evidence than a single bit. Pass whichever a source actually
+    has: DOE / ACMobility `operating_hours`; PlugShare `opening_hours_detail`
+    then `hours`. EVCharge / Expressway / OpenChargeMap carry neither a flag
+    nor an hours field, so they don't call this at all and `open247` stays
+    null for every one of their rows."""
+    hours_cols = [c for c in hours_cols if c in df.columns]
+    have_flag = bool(flag_col) and flag_col in df.columns
+
+    def per_row(row):
+        for col in hours_cols:
+            verdict = _hours_text_says_24_7(row[col])
+            if verdict is not None:
+                return verdict
+        if have_flag:
+            val = row[flag_col]
+            if pd.notna(val) and str(val).strip().lower() in _OPEN247_TRUTHY:
+                return True
+        return pd.NA
+
+    return df.apply(per_row, axis=1).astype(object)
+
+
 def add_operating_hours_columns(df: pd.DataFrame, open247_col: str = 'open247',
                                  mall_check_cols=('name',),
                                  after_col: str = None,
@@ -227,7 +295,10 @@ def add_operating_hours_columns(df: pd.DataFrame, open247_col: str = 'open247',
     scraped fact."""
     df = df.copy()
     after_col = after_col or open247_col
-    is_247 = df[open247_col].astype(bool)
+    # NA (unknown-whether-24/7) is gated the same as False here - a mall with
+    # unknown hours still plausibly keeps mall hours. This only affects the
+    # operation_start/end guess; open247 itself keeps its real tri-state.
+    is_247 = df[open247_col].fillna(False).astype(bool)
     is_mall = df.apply(
         lambda row: is_mall_location(*(row.get(c) for c in mall_check_cols)),
         axis=1)

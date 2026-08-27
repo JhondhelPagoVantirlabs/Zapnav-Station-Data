@@ -18,6 +18,26 @@ ACM_AC_TIERS = [('acp_7', 7), ('acp_22', 22), ('acp_60', 60)]
 ACM_DC_TIERS = [('dcp_120', 120), ('dcp_240', 240), ('dcp_480', 480)]
 
 
+# Placeholder operator strings some sources emit when they don't actually
+# know the operator (EVCharge's "Unknown operator", Expressway's
+# "(Unknown Operator)", OpenChargeMap's "(Unknown Operator)"). Scrubbed to
+# None so the export never carries a fake operator name - same posture as
+# location_type / operating hours: a real value or null, never a guess.
+_OPERATOR_SENTINELS = {'unknown', 'unknown operator', 'n/a', 'none', 'null'}
+
+
+def _clean_operator_name(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    if not stripped:
+        return None
+    normalized = stripped.strip('()').strip().lower()
+    if normalized in _OPERATOR_SENTINELS:
+        return None
+    return stripped
+
+
 def _mapped_connector_types(charging_protocols: str) -> list[str]:
     if not isinstance(charging_protocols, str) or not charging_protocols.strip():
         return []
@@ -28,7 +48,9 @@ def _mapped_connector_types(charging_protocols: str) -> list[str]:
 def build_stations_csv(df: pd.DataFrame, provider_key: str,
                         status_map: dict, street_col: str = 'address',
                         street_no_col: str = None,
-                        power_col: str = 'max_power_kw') -> pd.DataFrame:
+                        power_col: str = 'max_power_kw',
+                        updated_at_col: str = 'scraped_at',
+                        operator_col: str = None) -> pd.DataFrame:
     """One row per station. `status_map` translates this source's raw status
     values (e.g. ACMobility's 'Operational'/'Not Operational'/'Unknown') to
     Zapnav's 'active'/'maintenance'/'offline' vocabulary - required, not
@@ -37,7 +59,18 @@ def build_stations_csv(df: pd.DataFrame, provider_key: str,
     `street_col`/`street_no_col`/`power_col` let a source point at whatever
     column already holds a passthrough address string / unit-bldg number /
     max power - pass None for any the source doesn't have (e.g. ACMobility
-    has no separate building-number field, DOE has no power rating)."""
+    has no separate building-number field, DOE has no power rating).
+    `updated_at_col` is the column feeding `source_updated_at` - defaults to
+    `scraped_at` (the only timestamp DOE/ACMobility/EVCharge/Expressway carry),
+    but a source that reports its own per-record last-updated time (e.g.
+    OpenChargeMap's `source_updated`) should point this at that column
+    instead, since it's the more accurate freshness signal.
+    `operator_col` points at the raw column holding the network/operator name
+    for sources that ship one (EVCharge/Expressway/OpenChargeMap's
+    `operator_name`); pass None for sources that don't (DOE, ACMobility and
+    PlugShare have no operator field at all). Placeholder values like
+    "Unknown operator" / "(Unknown Operator)" are scrubbed to null rather
+    than passed through - see `_clean_operator_name`."""
     out = pd.DataFrame({
         'provider_key': provider_key,
         'provider_station_id': df['station_id'],
@@ -51,7 +84,8 @@ def build_stations_csv(df: pd.DataFrame, provider_key: str,
         'location_type': df.get('location_type'),
         'latitude': df['latitude'],
         'longitude': df['longitude'],
-        'operator_name': None,
+        'operator_name': (df[operator_col].map(_clean_operator_name)
+                          if operator_col else None),
         'street_no': df[street_no_col] if street_no_col else None,
         # Address isn't split into street components beyond street_no yet
         # (known gap) - the rest of the raw address goes into `street` as a
@@ -64,11 +98,14 @@ def build_stations_csv(df: pd.DataFrame, provider_key: str,
         'power_kw': df[power_col] if power_col else None,
         'access_type': 'public',
         'station_status': df['station_status'].map(status_map).fillna('offline'),
-        # Every source reports this flag natively (DOE/ACMobility's own
-        # open247 column; PlugShare's own open247 field from its API) - a
-        # straight boolean passthrough, not inferred like operation_start/end
-        # below.
-        'open247': df['open247'].astype(bool) if 'open247' in df.columns else None,
+        # Tri-state (True / False / null) as resolved by
+        # cleaning_rules.resolve_open247() in each source's notebook: True
+        # only when the source states 24/7, False only when it states a
+        # limited schedule, null when it doesn't say (never coerced - "not
+        # known to be 24/7" stays distinct from "known to close"). Sources
+        # with no flag and no hours field (EVCharge, Expressway,
+        # OpenChargeMap) don't set the column, so it stays null for them.
+        'open247': df['open247'] if 'open247' in df.columns else None,
         # 24/7 stations: both null. Non-24/7: 09:00-22:00 if the station
         # looks mall-hosted (see add_operating_hours_columns() in
         # cleaning_rules.py), else null - not yet in upsert_source_station()'s
@@ -76,7 +113,7 @@ def build_stations_csv(df: pd.DataFrame, provider_key: str,
         # function is extended to accept them.
         'operation_start': df.get('operation_start'),
         'operation_end': df.get('operation_end'),
-        'source_updated_at': df['scraped_at'],
+        'source_updated_at': df[updated_at_col],
     })
     return out
 
@@ -141,3 +178,68 @@ def build_chargers_csv(df: pd.DataFrame, provider_key: str) -> pd.DataFrame:
         'provider_key', 'provider_station_id', 'port_index', 'serial_no',
         'connector_type_id', 'speed_kw', 'default_fee_type', 'default_price',
     ])
+
+
+_CHARGER_COLUMNS = [
+    'provider_key', 'provider_station_id', 'port_index', 'serial_no',
+    'connector_type_id', 'speed_kw', 'default_fee_type', 'default_price',
+]
+
+
+def build_chargers_from_connectors(stations_df: pd.DataFrame,
+                                   connectors_df: pd.DataFrame,
+                                   provider_key: str,
+                                   station_id_col: str = 'station_id',
+                                   type_col: str = 'connector_type',
+                                   power_col: str = 'power_kw',
+                                   qty_col: str = 'quantity') -> pd.DataFrame:
+    """Same output contract as build_chargers_csv() - one row per physical
+    port, identical `serial_no` / `default_fee_type` / `default_price` logic -
+    but the port list comes from a real per-connector table the source ships
+    (station_id, connector_type, power_kw, quantity) rather than being
+    reconstructed from a per-station point count. Use this only for a source
+    whose connector file actually carries per-port power (OpenChargeMap's
+    does; DOE's chargepoints file does not, so DOE stays on build_chargers_csv
+    and its fallback explode).
+
+    - Only connectors whose station survived cleaning (is present in
+      `stations_df`) are emitted, so the result never references a station
+      missing from stations.csv.
+    - A connector label that doesn't map to a real Zapnav connector type
+      (connector_mapping.map_text_label) is skipped - same junk-drop posture
+      as everywhere else in the pipeline.
+    - `quantity` < 1 / missing is treated as 1 physical port.
+    - Per-port `speed_kw` falls back to the station's `max_power_kw` when the
+      per-connector value is missing.
+    """
+    keep_ids = set(stations_df[station_id_col])
+    price_by_id = (stations_df.set_index(station_id_col)['price_min'].to_dict()
+                   if 'price_min' in stations_df.columns else {})
+    maxkw_by_id = (stations_df.set_index(station_id_col)['max_power_kw'].to_dict()
+                   if 'max_power_kw' in stations_df.columns else {})
+
+    rows = []
+    for station_id, group in connectors_df.groupby(station_id_col, sort=False):
+        if station_id not in keep_ids:
+            continue
+        port_index = 0
+        for _, conn in group.iterrows():
+            connector_type_id = map_text_label(str(conn[type_col]))
+            if not connector_type_id:
+                continue
+            raw_qty = conn[qty_col]
+            qty = int(raw_qty) if pd.notna(raw_qty) and int(raw_qty) >= 1 else 1
+            speed_kw = conn[power_col] if pd.notna(conn[power_col]) else maxkw_by_id.get(station_id)
+            for _ in range(qty):
+                port_index += 1
+                rows.append({
+                    'provider_key': provider_key,
+                    'provider_station_id': station_id,
+                    'port_index': port_index,
+                    'serial_no': f"{provider_key}-{station_id}-{port_index}",
+                    'connector_type_id': connector_type_id,
+                    'speed_kw': speed_kw,
+                    'default_fee_type': 'per_kwh',
+                    'default_price': price_by_id.get(station_id),
+                })
+    return pd.DataFrame(rows, columns=_CHARGER_COLUMNS)
